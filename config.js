@@ -127,66 +127,86 @@ const ROLE_NAMES = Object.freeze({
 const STAFF_ROLE_NAMES = Object.freeze([ROLE_NAMES.management, ROLE_NAMES.designer]);
 
 const LAYOUT = Object.freeze({
+  version: 2,
   categories: {
-    information: "📌・INFORMATION",
-    studio: "🛒・STUDIO",
+    home: "🏠・HOME",
+    studio: "🎨・SG'S STUDIOS",
+    marketplace: "🛍️・MARKETPLACE",
     community: "💬・COMMUNITY",
+    orders: "🧾・ORDER TICKETS",
     staff: "🛠️・STAFF",
-    orders: "🧾・ORDERS",
   },
   channels: {
-    welcome: "welcome",
-    announcements: "announcements",
-    rules: "rules",
-    dashboard: "dashboard",
+    home: "home",
+    store: "store",
+    supporters: "supporters",
     verify: "verify",
-    orderHere: "order-here",
-    orderStatus: "order-status",
-    reviews: "reviews",
-    vouch: "vouch",
-    general: "general",
+    newsletter: "newsletter",
+    community: "community",
+    events: "events",
+    rules: "rules",
+    services: "services",
+    course: "course",
+    feedback: "feedback",
+    portfolio: "portfolio",
+    status: "status",
+    chat: "chat",
     media: "media",
-    suggestions: "suggestions",
+    commands: "commands",
     staffChat: "staff-chat",
     orderLogs: "order-logs",
     botLogs: "bot-logs",
   },
+  // Existing channels from the first layout are renamed and moved instead of duplicated.
+  legacy: {
+    dashboard: "home",
+    announcements: "newsletter",
+    welcome: "community",
+    general: "chat",
+    suggestions: "supporters",
+    orderHere: "services",
+    orderStatus: "status",
+    vouch: "portfolio",
+    reviews: "feedback",
+  },
 });
+
+const PRICE = "120 R$ + tax";
 
 const SERVICES = Object.freeze([
   {
     key: "uniform",
     label: "Uniform Set",
     description: "A full uniform set for your Roblox group",
-    price: "from R$250",
+    price: PRICE,
     emoji: EMOJI.uniformdesigner,
   },
   {
     key: "shirt",
     label: "Shirt & Pants",
     description: "A clean shirt and pants combo",
-    price: "from R$120",
+    price: PRICE,
     emoji: EMOJI.designer,
   },
   {
     key: "hoodie",
     label: "Hoodie / Jacket",
     description: "A hoodie, jacket or layered top",
-    price: "from R$150",
+    price: PRICE,
     emoji: EMOJI.clothingteacher,
   },
   {
     key: "group",
     label: "Group Uniform",
     description: "Matching uniforms for a whole group",
-    price: "from R$300",
+    price: PRICE,
     emoji: EMOJI.staffteam,
   },
   {
     key: "other",
     label: "Other / Custom",
     description: "Something else — tell us what you need",
-    price: "quote after brief",
+    price: PRICE,
     emoji: EMOJI.plus,
   },
 ]);
@@ -201,6 +221,7 @@ const DATA_FILE = env("SG_DATA_FILE", path.join(__dirname, "data", "store.json")
 
 module.exports = {
   BRAND,
+  PRICE,
   EMOJI,
   emoji,
   GUILD_ID,

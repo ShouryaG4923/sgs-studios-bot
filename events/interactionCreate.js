@@ -7,6 +7,7 @@ const { logError } = require("../logging");
 const orders = require("../systems/orders");
 const verification = require("../systems/verification");
 const reviews = require("../systems/reviews");
+const info = require("../systems/info");
 
 async function route(interaction, client) {
   if (interaction.isChatInputCommand()) {
@@ -26,6 +27,9 @@ async function route(interaction, client) {
     if (scope === "order") return orders.handleButton(interaction);
     if (scope === "verify") return verification.handleButton(interaction);
     if (scope === "review") return reviews.handleButton(interaction);
+    if (["help", "terms", "guidelines", "howto", "services"].includes(scope)) {
+      return info.handleButton(interaction);
+    }
     if (scope === "prices") {
       const panel = ui.pricesPanel();
       return interaction.reply({
@@ -44,8 +48,9 @@ async function route(interaction, client) {
   }
 
   if (interaction.isAnySelectMenu()) {
-    if (parts[1] === "order") return orders.handleSelect(interaction);
+    if (parts[1] === "order" || parts[1] === "store") return orders.handleSelect(interaction);
     if (parts[1] === "review") return reviews.handleSelect(interaction);
+    if (parts[1] === "home") return info.handleSelect(interaction);
     return;
   }
 

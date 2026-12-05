@@ -70,27 +70,39 @@ async function ensureRole(guild, name) {
   return guild.roles.create({ name, ...style, reason: "SG's Studios setup" });
 }
 
-async function ensureCategory(guild, name, overwrites) {
+async function ensureCategory(guild, name, overwrites, renameFrom) {
   let category = guild.channels.cache.find(
     channel => channel.type === ChannelType.GuildCategory && channel.name === name
   );
+  if (!category && renameFrom) {
+    category = guild.channels.cache.find(
+      channel => channel.type === ChannelType.GuildCategory && channel.name === renameFrom
+    );
+    if (category) await category.setName(name).catch(() => null);
+  }
   if (category) {
     await category.permissionOverwrites.set(overwrites).catch(() => null);
     return category;
   }
-  category = await guild.channels.create({
+  return guild.channels.create({
     name,
     type: ChannelType.GuildCategory,
     permissionOverwrites: overwrites,
     reason: "SG's Studios setup",
   });
-  return category;
 }
 
-async function ensureTextChannel(guild, name, parent, overwrites, topic) {
+async function ensureTextChannel(guild, name, parent, overwrites, topic, renameFrom) {
   let channel = guild.channels.cache.find(
     item => item.type === ChannelType.GuildText && item.name.toLowerCase() === name.toLowerCase()
   );
+
+  if (!channel && renameFrom) {
+    channel = guild.channels.cache.find(
+      item => item.type === ChannelType.GuildText && item.name.toLowerCase() === renameFrom.toLowerCase()
+    );
+    if (channel) await channel.setName(name).catch(() => null);
+  }
 
   if (channel) {
     if (parent && channel.parentId !== parent.id) {
@@ -101,7 +113,7 @@ async function ensureTextChannel(guild, name, parent, overwrites, topic) {
     return channel;
   }
 
-  channel = await guild.channels.create({
+  return guild.channels.create({
     name,
     type: ChannelType.GuildText,
     parent: parent?.id,
@@ -109,7 +121,6 @@ async function ensureTextChannel(guild, name, parent, overwrites, topic) {
     permissionOverwrites: overwrites,
     reason: "SG's Studios setup",
   });
-  return channel;
 }
 
 async function upsertPanel(channel, key, payload) {
@@ -141,11 +152,16 @@ async function postPanels(guild) {
   const posted = [];
 
   const definitions = [
-    ["dashboard", channels.dashboard, ui.dashboardPanel(layout, statusMap)],
-    ["order", channels.orderHere, ui.orderPanel(layout, statusMap)],
+    ["dashboard", channels.home, ui.dashboardPanel(layout, statusMap)],
+    ["store", channels.store, ui.storePanel()],
+    ["order", channels.services, ui.orderPanel(layout, statusMap)],
     ["verify", channels.verify, ui.verifyPanel()],
-    ["review", channels.reviews, ui.reviewPanel()],
-    ["status", channels.orderStatus, ui.statusBoard(statusMap)],
+    ["review", channels.feedback, ui.reviewPanel()],
+    ["status", channels.status, ui.statusBoard(statusMap)],
+    ["supporters", channels.supporters, ui.supportersPanel(store.data.orders)],
+    ["newsletter", channels.newsletter, ui.newsletterPanel()],
+    ["commands", channels.commands, ui.commandsPanel()],
+    ["rules", channels.rules, ui.guidelinesPanel()],
   ];
 
   for (const [key, channelId, payload] of definitions) {
@@ -169,66 +185,55 @@ async function setupGuild(guild) {
   };
   const staffRoles = [roles.founder, roles.management, roles.designer];
 
+  const readOnlyPublic = () => publicOverwrites(guild, staffRoles, { readOnly: true });
+  const openPublic = () => publicOverwrites(guild, staffRoles);
+  const staffOnly = () => staffOverwrites(guild, staffRoles);
+
   const categories = {
-    information: await ensureCategory(
-      guild,
-      LAYOUT.categories.information,
-      publicOverwrites(guild, staffRoles, { readOnly: true })
-    ),
-    studio: await ensureCategory(
-      guild,
-      LAYOUT.categories.studio,
-      publicOverwrites(guild, staffRoles)
-    ),
-    community: await ensureCategory(
-      guild,
-      LAYOUT.categories.community,
-      publicOverwrites(guild, staffRoles)
-    ),
-    staff: await ensureCategory(
-      guild,
-      LAYOUT.categories.staff,
-      staffOverwrites(guild, staffRoles)
-    ),
-    orders: await ensureCategory(
-      guild,
-      LAYOUT.categories.orders,
-      staffOverwrites(guild, staffRoles)
-    ),
+    home: await ensureCategory(guild, LAYOUT.categories.home, readOnlyPublic()),
+    studio: await ensureCategory(guild, LAYOUT.categories.studio, readOnlyPublic(), "📌・INFORMATION"),
+    marketplace: await ensureCategory(guild, LAYOUT.categories.marketplace, readOnlyPublic(), "🛒・STUDIO"),
+    community: await ensureCategory(guild, LAYOUT.categories.community, openPublic()),
+    orders: await ensureCategory(guild, LAYOUT.categories.orders, staffOnly(), "🧾・ORDERS"),
+    staff: await ensureCategory(guild, LAYOUT.categories.staff, staffOnly()),
   };
 
   const channels = {};
   const definitions = [
-    ["welcome", LAYOUT.channels.welcome, categories.information, true, "Welcome to SG's Studios."],
-    ["announcements", LAYOUT.channels.announcements, categories.information, true, "Studio announcements."],
-    ["rules", LAYOUT.channels.rules, categories.information, true, "Server rules."],
-    ["dashboard", LAYOUT.channels.dashboard, categories.studio, true, "Start here — verify and order."],
-    ["verify", LAYOUT.channels.verify, categories.studio, true, "Verify your Roblox username."],
-    ["orderHere", LAYOUT.channels.orderHere, categories.studio, true, "Pick a service and open an order."],
-    ["orderStatus", LAYOUT.channels.orderStatus, categories.studio, true, "Live service availability."],
-    ["reviews", LAYOUT.channels.reviews, categories.studio, true, "Customer reviews."],
-    ["vouch", LAYOUT.channels.vouch, categories.studio, false, "Share your order and vouch."],
-    ["general", LAYOUT.channels.general, categories.community, false, "General chat."],
+    ["home", LAYOUT.channels.home, categories.home, true, "Start here — verify and order.", "dashboard"],
+    ["store", LAYOUT.channels.store, categories.home, true, "Clothing packages and prices."],
+    ["supporters", LAYOUT.channels.supporters, categories.home, true, "Customers who support the studio.", "suggestions"],
+    ["verify", LAYOUT.channels.verify, categories.home, true, "Verify your Roblox username."],
+    ["newsletter", LAYOUT.channels.newsletter, categories.studio, true, "Studio news and updates.", "announcements"],
+    ["community", LAYOUT.channels.community, categories.studio, true, "Community updates and events.", "welcome"],
+    ["events", LAYOUT.channels.events, categories.studio, true, "Events, giveaways and drops."],
+    ["rules", LAYOUT.channels.rules, categories.studio, true, "Server guidelines."],
+    ["services", LAYOUT.channels.services, categories.marketplace, true, "Clothing services and prices.", "order-here"],
+    ["course", LAYOUT.channels.course, categories.marketplace, true, "Learn clothing design with SG's Studios."],
+    ["feedback", LAYOUT.channels.feedback, categories.marketplace, true, "Customer reviews.", "reviews"],
+    ["portfolio", LAYOUT.channels.portfolio, categories.marketplace, true, "Our best work.", "vouch"],
+    ["status", LAYOUT.channels.status, categories.marketplace, true, "Live service availability.", "order-status"],
+    ["chat", LAYOUT.channels.chat, categories.community, false, "General chat.", "general"],
     ["media", LAYOUT.channels.media, categories.community, false, "Share your designs and fits."],
-    ["suggestions", LAYOUT.channels.suggestions, categories.community, false, "Suggestions for the studio."],
+    ["commands", LAYOUT.channels.commands, categories.community, true, "Bot commands."],
     ["staffChat", LAYOUT.channels.staffChat, categories.staff, true, "Staff chat."],
     ["orderLogs", LAYOUT.channels.orderLogs, categories.staff, true, "Order activity log."],
     ["botLogs", LAYOUT.channels.botLogs, categories.staff, true, "Bot and verification logs."],
   ];
 
-  for (const [key, name, parent, readOnly, topic] of definitions) {
+  for (const [key, name, parent, readOnly, topic, renameFrom] of definitions) {
     channels[key] = await ensureTextChannel(
       guild,
       name,
       parent,
-      parent.id === categories.staff.id
-        ? staffOverwrites(guild, staffRoles)
-        : publicOverwrites(guild, staffRoles, { readOnly }),
-      topic
+      parent.id === categories.staff.id ? staffOnly() : publicOverwrites(guild, staffRoles, { readOnly }),
+      topic,
+      renameFrom
     );
   }
 
   const layout = {
+    version: LAYOUT.version,
     roles: {
       founder: roles.founder.id,
       management: roles.management.id,
@@ -237,11 +242,12 @@ async function setupGuild(guild) {
       customer: roles.customer.id,
     },
     categories: {
-      information: categories.information.id,
+      home: categories.home.id,
       studio: categories.studio.id,
+      marketplace: categories.marketplace.id,
       community: categories.community.id,
-      staff: categories.staff.id,
       orders: categories.orders.id,
+      staff: categories.staff.id,
     },
     channels: Object.fromEntries(Object.entries(channels).map(([key, channel]) => [key, channel.id])),
   };

@@ -130,34 +130,39 @@ async function showOrderModal(interaction, serviceKey) {
     .setMaxLength(80)
     .setRequired(true);
 
-  const deadline = new TextInputBuilder()
-    .setCustomId("deadline")
-    .setLabel("Deadline")
-    .setPlaceholder("e.g. 1 week, Friday, or flexible")
+  const priority = new TextInputBuilder()
+    .setCustomId("priority")
+    .setLabel("Priority status")
+    .setPlaceholder("Yes or No")
     .setStyle(TextInputStyle.Short)
-    .setMaxLength(80)
-    .setRequired(false);
+    .setMaxLength(3)
+    .setRequired(true);
 
-  const references = new TextInputBuilder()
-    .setCustomId("references")
-    .setLabel("References")
-    .setPlaceholder("Links or image descriptions")
-    .setStyle(TextInputStyle.Paragraph)
-    .setMaxLength(500)
-    .setRequired(false);
+  const quantity = new TextInputBuilder()
+    .setCustomId("quantity")
+    .setLabel("Quantity")
+    .setPlaceholder("How many outfits? e.g. 1")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(10)
+    .setRequired(true);
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(roblox),
     new ActionRowBuilder().addComponents(description),
     new ActionRowBuilder().addComponents(budget),
-    new ActionRowBuilder().addComponents(deadline),
-    new ActionRowBuilder().addComponents(references)
+    new ActionRowBuilder().addComponents(priority),
+    new ActionRowBuilder().addComponents(quantity)
   );
 
   return interaction.showModal(modal);
 }
 
 async function handleServiceSelect(interaction) {
+  if (!(await ensureVerified(interaction))) return;
+  return showOrderModal(interaction, interaction.values[0]);
+}
+
+async function handleStoreSelect(interaction) {
   if (!(await ensureVerified(interaction))) return;
   return showOrderModal(interaction, interaction.values[0]);
 }
@@ -187,10 +192,11 @@ async function handleCreate(interaction) {
   const roblox = interaction.fields.getTextInputValue("roblox").trim();
   const description = interaction.fields.getTextInputValue("description").trim();
   const budget = interaction.fields.getTextInputValue("budget").trim();
-  const deadline = interaction.fields.getTextInputValue("deadline").trim();
-  const references = interaction.fields.getTextInputValue("references").trim();
+  const priorityInput = interaction.fields.getTextInputValue("priority").trim();
+  const quantity = interaction.fields.getTextInputValue("quantity").trim();
+  const priority = /^y(es)?$/i.test(priorityInput) ? "Yes" : "No";
 
-  if (roblox.length < 3 || description.length < 10 || !budget) {
+  if (roblox.length < 3 || description.length < 10 || !budget || !quantity) {
     return interaction.editReply(
       ui.errorPanel("Some order details are missing or too short. Please try again.")
     );
@@ -251,8 +257,10 @@ async function handleCreate(interaction) {
     roblox,
     description,
     budget,
-    deadline: deadline || "Flexible",
-    references,
+    priority,
+    quantity,
+    deadline: "Flexible",
+    references: "",
     status: "pending",
     designerId: null,
     createdAt: Date.now(),
@@ -415,6 +423,17 @@ async function handleCompleteModal(interaction) {
       `**#${ui.pad(updated.number)}** is marked as completed. The customer can now leave a review.`
     )
   );
+
+  const supportersId = store.layout()?.channels?.supporters;
+  if (supportersId) {
+    const supporters = await interaction.guild.channels.fetch(supportersId).catch(() => null);
+    if (supporters?.isTextBased()) {
+      await supporters
+        .send(ui.purchaseThanks(updated))
+        .catch(error => logError("orders/purchase-thanks", error));
+    }
+  }
+
   await sendLog(
     interaction.guild,
     "Order Completed",
@@ -472,11 +491,11 @@ async function handleCancelModal(interaction) {
 }
 
 async function handleClose(interaction) {
-  if (!isStaff(interaction.member)) {
-    return interaction.reply(ui.errorPanel("Only staff can close tickets."));
-  }
   const order = await getOrder(interaction, interaction.customId.split(":")[3]);
   if (!order) return;
+  if (order.userId !== interaction.user.id && !isStaff(interaction.member)) {
+    return interaction.reply(ui.errorPanel("Only the customer or staff can close this ticket."));
+  }
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
   const updated = await store.updateOrder(order.id, {
@@ -501,6 +520,141 @@ async function handleClose(interaction) {
   }, 5000);
 }
 
+async function handleEditButton(interaction) {
+  const order = await getOrder(interaction, interaction.customId.split(":")[3]);
+  if (!order) return;
+  if (order.userId !== interaction.user.id && !isStaff(interaction.member)) {
+    return interaction.reply(ui.errorPanel("Only the customer or staff can edit this order."));
+  }
+  if (["completed", "cancelled", "closed"].includes(order.status)) {
+    return interaction.reply(ui.errorPanel("This order can no longer be edited."));
+  }
+
+  const modal = new ModalBuilder()
+    .setCustomId(`sg:order:edit:${order.id}`)
+    .setTitle(`Edit order #${ui.pad(order.number)}`.slice(0, 45));
+
+  const description = new TextInputBuilder()
+    .setCustomId("description")
+    .setLabel("Details")
+    .setStyle(TextInputStyle.Paragraph)
+    .setMinLength(10)
+    .setMaxLength(1000)
+    .setRequired(true)
+    .setValue(order.description.slice(0, 1000));
+
+  const budget = new TextInputBuilder()
+    .setCustomId("budget")
+    .setLabel("Budget")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(80)
+    .setRequired(true)
+    .setValue(order.budget.slice(0, 80));
+
+  const priority = new TextInputBuilder()
+    .setCustomId("priority")
+    .setLabel("Priority status")
+    .setPlaceholder("Yes or No")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(3)
+    .setRequired(true)
+    .setValue((order.priority || "No").slice(0, 3));
+
+  const quantity = new TextInputBuilder()
+    .setCustomId("quantity")
+    .setLabel("Quantity")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(10)
+    .setRequired(true)
+    .setValue(String(order.quantity || "1").slice(0, 10));
+
+  const deadline = new TextInputBuilder()
+    .setCustomId("deadline")
+    .setLabel("Deadline")
+    .setPlaceholder("e.g. 1 week, Friday, or flexible")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(80)
+    .setRequired(false)
+    .setValue((order.deadline || "Flexible").slice(0, 80));
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(description),
+    new ActionRowBuilder().addComponents(budget),
+    new ActionRowBuilder().addComponents(priority),
+    new ActionRowBuilder().addComponents(quantity),
+    new ActionRowBuilder().addComponents(deadline)
+  );
+
+  return interaction.showModal(modal);
+}
+
+async function handleEditModal(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+  const order = store.orderById(interaction.customId.split(":")[3]);
+  if (!order || order.channelId !== interaction.channelId) {
+    return interaction.editReply(ui.errorPanel("That order could not be found."));
+  }
+  if (order.userId !== interaction.user.id && !isStaff(interaction.member)) {
+    return interaction.editReply(ui.errorPanel("Only the customer or staff can edit this order."));
+  }
+
+  const description = interaction.fields.getTextInputValue("description").trim();
+  const budget = interaction.fields.getTextInputValue("budget").trim();
+  const priorityInput = interaction.fields.getTextInputValue("priority").trim();
+  const quantity = interaction.fields.getTextInputValue("quantity").trim();
+  const deadline = interaction.fields.getTextInputValue("deadline").trim();
+  const priority = /^y(es)?$/i.test(priorityInput) ? "Yes" : "No";
+
+  if (description.length < 10 || !budget || !quantity) {
+    return interaction.editReply(ui.errorPanel("Please keep the details, budget and quantity filled in."));
+  }
+
+  const updated = await store.updateOrder(order.id, {
+    description,
+    budget,
+    priority,
+    quantity,
+    deadline: deadline || "Flexible",
+    updatedAt: Date.now(),
+  });
+
+  await interaction.message?.edit(ui.orderCard(updated)).catch(() => null);
+  await interaction.editReply(
+    ui.successPanel("Details updated", `Order **#${ui.pad(updated.number)}** has been updated.`)
+  );
+  await sendLog(
+    interaction.guild,
+    "Order Updated",
+    `**#${ui.pad(updated.number)}** details updated by <@${interaction.user.id}>.`
+  );
+}
+
+async function handleUserInfo(interaction) {
+  const order = await getOrder(interaction, interaction.customId.split(":")[3]);
+  if (!order) return;
+
+  const member = await interaction.guild.members.fetch(order.userId).catch(() => null);
+  const orders = store.ordersForUser(order.userId);
+  const stats = {
+    orders: orders.length,
+    completed: orders.filter(item => item.status === "completed").length,
+    reviews: store.data.reviews.filter(review => review.userId === order.userId).length,
+  };
+  const panel = ui.userInfoPanel(order, member, stats);
+  return interaction.reply({
+    components: panel.components,
+    flags: panel.flags | MessageFlags.Ephemeral,
+  });
+}
+
+async function handleQueue(interaction) {
+  const panel = ui.queuePanel(store.openOrders());
+  return interaction.reply({
+    components: panel.components,
+    flags: panel.flags | MessageFlags.Ephemeral,
+  });
+}
+
 async function handleStart(interaction) {
   if (!(await ensureVerified(interaction))) return;
   return interaction.reply(ui.servicePickerPanel());
@@ -514,6 +668,9 @@ async function handleButton(interaction) {
   if (action === "complete") return handleCompleteButton(interaction);
   if (action === "cancel") return handleCancelButton(interaction);
   if (action === "close") return handleClose(interaction);
+  if (action === "edit") return handleEditButton(interaction);
+  if (action === "info") return handleUserInfo(interaction);
+  if (action === "queue") return handleQueue(interaction);
   if (action === "review") {
     const reviews = require("./reviews");
     return reviews.handleOrderButton(interaction);
@@ -525,6 +682,9 @@ async function handleSelect(interaction) {
   if (interaction.customId === "sg:order:service") {
     return handleServiceSelect(interaction);
   }
+  if (interaction.customId === "sg:store:select") {
+    return handleStoreSelect(interaction);
+  }
   return null;
 }
 
@@ -532,6 +692,7 @@ async function handleModal(interaction) {
   if (interaction.customId.startsWith("sg:order:create:")) return handleCreate(interaction);
   if (interaction.customId.startsWith("sg:order:complete:")) return handleCompleteModal(interaction);
   if (interaction.customId.startsWith("sg:order:cancel:")) return handleCancelModal(interaction);
+  if (interaction.customId.startsWith("sg:order:edit:")) return handleEditModal(interaction);
   return null;
 }
 
