@@ -31,26 +31,51 @@ class Store {
     this._data = this._load();
   }
 
-  _load() {
+  _read(file) {
     try {
-      const raw = fs.readFileSync(this.file, "utf8");
-      const parsed = JSON.parse(raw);
-      const base = defaultData();
-      return {
-        ...base,
-        ...parsed,
-        settings: {
-          ...base.settings,
-          ...(parsed.settings || {}),
-          serviceStatus: {
-            ...base.settings.serviceStatus,
-            ...((parsed.settings && parsed.settings.serviceStatus) || {}),
-          },
-        },
-      };
+      return JSON.parse(fs.readFileSync(file, "utf8"));
     } catch {
-      return defaultData();
+      return null;
     }
+  }
+
+  _load() {
+    const base = defaultData();
+    const seedPath = path.join(path.dirname(this.file), "seed.json");
+    const seed = this._read(seedPath) || {};
+    const parsed = this._read(this.file);
+
+    if (!parsed && !Object.keys(seed).length) return base;
+
+    const current = parsed || {};
+    const seeded = seed || {};
+    const currentSettings = current.settings || {};
+    const seedSettings = seeded.settings || {};
+    const settings = {
+      ...base.settings,
+      ...seedSettings,
+      ...currentSettings,
+      serviceStatus: {
+        ...base.settings.serviceStatus,
+        ...(seedSettings.serviceStatus || {}),
+        ...(currentSettings.serviceStatus || {}),
+      },
+    };
+
+    if (!currentSettings.layout && seedSettings.layout) settings.layout = seedSettings.layout;
+    if (
+      (!currentSettings.panels || !Object.keys(currentSettings.panels).length) &&
+      seedSettings.panels
+    ) {
+      settings.panels = seedSettings.panels;
+    }
+
+    return {
+      ...base,
+      ...seeded,
+      ...current,
+      settings,
+    };
   }
 
   get data() {

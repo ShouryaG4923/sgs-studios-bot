@@ -382,8 +382,9 @@ function newsletterPanel() {
 
 function guidelinesPanel() {
   const container = new ContainerBuilder().setAccentColor(BRAND.color);
-  container.addTextDisplayComponents(
-    text(
+  container.addMediaGalleryComponents(bannerGallery());
+  container.addSectionComponents(
+    section(
       [
         `## ${EMOJI.news} Guidelines`,
         "• Treat everyone with respect — no harassment, discrimination or drama.",
@@ -391,17 +392,20 @@ function guidelinesPanel() {
         "• Remain patient and active in your ticket. No response for 24 hours may result in automatic closure.",
         "• Keep tickets on topic. One order per ticket.",
         "• Breaking these guidelines or the purchase terms may result in ticket closure with no refund.",
-      ].join("\n")
+      ].join("\n"),
+      BRAND.logo
     )
   );
   container.addTextDisplayComponents(text(footer()));
+  container.addMediaGalleryComponents(footerGallery());
   return payload(container);
 }
 
 function termsPanel() {
   const container = new ContainerBuilder().setAccentColor(BRAND.color);
-  container.addTextDisplayComponents(
-    text(
+  container.addMediaGalleryComponents(bannerGallery());
+  container.addSectionComponents(
+    section(
       [
         `## ${EMOJI.ticket} Purchase Terms`,
         `• Every clothing package costs **${PRICE}**. The tax is paid on top of the design price.`,
@@ -410,17 +414,20 @@ function termsPanel() {
         "• No refunds after work has started. If we cancel your order, you will be refunded in full.",
         "• Chargebacks result in a permanent ban and removal from the server.",
         "• Do not claim SG's Studios designs as your own or resell them.",
-      ].join("\n")
+      ].join("\n"),
+      BRAND.logo
     )
   );
   container.addTextDisplayComponents(text(footer()));
+  container.addMediaGalleryComponents(footerGallery());
   return payload(container);
 }
 
 function howToOrderPanel() {
   const container = new ContainerBuilder().setAccentColor(BRAND.color);
-  container.addTextDisplayComponents(
-    text(
+  container.addMediaGalleryComponents(bannerGallery());
+  container.addSectionComponents(
+    section(
       [
         `## ${EMOJI.info} How to Order`,
         `**01** Verify your Roblox username in the verification channel.`,
@@ -429,10 +436,12 @@ function howToOrderPanel() {
         `**04** A private ticket opens — a designer claims it and keeps you updated.`,
         `**05** Pay **${PRICE}** when the design is ready.`,
         `**06** Receive your design and leave a review in the feedback channel.`,
-      ].join("\n")
+      ].join("\n"),
+      BRAND.logo
     )
   );
   container.addTextDisplayComponents(text(footer()));
+  container.addMediaGalleryComponents(footerGallery());
   return payload(container);
 }
 
