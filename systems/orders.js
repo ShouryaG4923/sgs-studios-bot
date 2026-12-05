@@ -1,0 +1,543 @@
+"use strict";
+
+const {
+  ActionRowBuilder,
+  ChannelType,
+  MessageFlags,
+  ModalBuilder,
+  PermissionFlagsBits,
+  TextInputBuilder,
+  TextInputStyle,
+} = require("discord.js");
+const { BRAND, ROLE_NAMES, SERVICES } = require("../config");
+const store = require("../data");
+const ui = require("../ui");
+const { isStaff } = require("../permissions");
+const { logError, sendLog } = require("../logging");
+
+const P = PermissionFlagsBits;
+
+function serviceByKey(key) {
+  return SERVICES.find(service => service.key === key) || null;
+}
+
+function staffRoles(guild) {
+  const layout = store.layout();
+  const ids = [layout?.roles?.founder, layout?.roles?.management, layout?.roles?.designer].filter(Boolean);
+  const roles = ids.map(id => guild.roles.cache.get(id)).filter(Boolean);
+  if (roles.length) return roles;
+  return guild.roles.cache.filter(role =>
+    [ROLE_NAMES.founder, ROLE_NAMES.management, ROLE_NAMES.designer].includes(role.name)
+  );
+}
+
+function buildOverwrites(guild, customerId, roles) {
+  const overwrites = [
+    { id: guild.roles.everyone.id, deny: [P.ViewChannel] },
+    {
+      id: customerId,
+      allow: [
+        P.ViewChannel,
+        P.SendMessages,
+        P.ReadMessageHistory,
+        P.AttachFiles,
+        P.AddReactions,
+      ],
+    },
+    {
+      id: guild.client.user.id,
+      allow: [
+        P.ViewChannel,
+        P.SendMessages,
+        P.ReadMessageHistory,
+        P.AttachFiles,
+        P.EmbedLinks,
+        P.ManageChannels,
+        P.ManageMessages,
+      ],
+    },
+  ];
+
+  for (const role of roles) {
+    overwrites.push({
+      id: role.id,
+      allow: [
+        P.ViewChannel,
+        P.SendMessages,
+        P.ReadMessageHistory,
+        P.AttachFiles,
+        P.AddReactions,
+        P.ManageMessages,
+      ],
+    });
+  }
+
+  return overwrites;
+}
+
+async function ensureVerified(interaction) {
+  if (!store.requireVerified()) return true;
+  const roleId = store.layout()?.roles?.verified;
+  if (roleId && interaction.member?.roles?.cache?.has(roleId)) return true;
+
+  const verifyChannel = store.layout()?.channels?.verify;
+  await interaction.reply(
+    ui.errorPanel(
+      `You need the **Verified** role before ordering.${
+        verifyChannel ? ` Head to <#${verifyChannel}> to verify.` : " Ask a staff member for help."
+      }`
+    )
+  );
+  return false;
+}
+
+async function showOrderModal(interaction, serviceKey) {
+  const service = serviceByKey(serviceKey);
+  if (!service) {
+    return interaction.reply(ui.errorPanel("That service is no longer available."));
+  }
+
+  const verification = store.verification(interaction.user.id);
+  const modal = new ModalBuilder()
+    .setCustomId(`sg:order:create:${service.key}`)
+    .setTitle(`Order · ${service.label}`.slice(0, 45));
+
+  const roblox = new TextInputBuilder()
+    .setCustomId("roblox")
+    .setLabel("Roblox username")
+    .setPlaceholder("The username that will wear the design")
+    .setStyle(TextInputStyle.Short)
+    .setMinLength(3)
+    .setMaxLength(50)
+    .setRequired(true);
+  if (verification?.username) roblox.setValue(verification.username);
+
+  const description = new TextInputBuilder()
+    .setCustomId("description")
+    .setLabel("What do you need?")
+    .setPlaceholder("Describe the design, colors, references and anything useful.")
+    .setStyle(TextInputStyle.Paragraph)
+    .setMinLength(10)
+    .setMaxLength(1000)
+    .setRequired(true);
+
+  const budget = new TextInputBuilder()
+    .setCustomId("budget")
+    .setLabel("Budget")
+    .setPlaceholder("e.g. 250 R$ or $5")
+    .setStyle(TextInputStyle.Short)
+    .setMinLength(1)
+    .setMaxLength(80)
+    .setRequired(true);
+
+  const deadline = new TextInputBuilder()
+    .setCustomId("deadline")
+    .setLabel("Deadline")
+    .setPlaceholder("e.g. 1 week, Friday, or flexible")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(80)
+    .setRequired(false);
+
+  const references = new TextInputBuilder()
+    .setCustomId("references")
+    .setLabel("References")
+    .setPlaceholder("Links or image descriptions")
+    .setStyle(TextInputStyle.Paragraph)
+    .setMaxLength(500)
+    .setRequired(false);
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(roblox),
+    new ActionRowBuilder().addComponents(description),
+    new ActionRowBuilder().addComponents(budget),
+    new ActionRowBuilder().addComponents(deadline),
+    new ActionRowBuilder().addComponents(references)
+  );
+
+  return interaction.showModal(modal);
+}
+
+async function handleServiceSelect(interaction) {
+  if (!(await ensureVerified(interaction))) return;
+  return showOrderModal(interaction, interaction.values[0]);
+}
+
+async function handleCreate(interaction) {
+  if (!interaction.inGuild() || !interaction.guild) {
+    return interaction.reply(ui.errorPanel("Orders can only be placed inside the server."));
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+
+  const serviceKey = interaction.customId.split(":")[3];
+  const service = serviceByKey(serviceKey);
+  if (!service) {
+    return interaction.editReply(ui.errorPanel("That service is no longer available."));
+  }
+
+  if (store.requireVerified()) {
+    const roleId = store.layout()?.roles?.verified;
+    if (!roleId || !interaction.member.roles.cache.has(roleId)) {
+      return interaction.editReply(
+        ui.errorPanel("You need the **Verified** role before ordering. Verify first, then try again.")
+      );
+    }
+  }
+
+  const roblox = interaction.fields.getTextInputValue("roblox").trim();
+  const description = interaction.fields.getTextInputValue("description").trim();
+  const budget = interaction.fields.getTextInputValue("budget").trim();
+  const deadline = interaction.fields.getTextInputValue("deadline").trim();
+  const references = interaction.fields.getTextInputValue("references").trim();
+
+  if (roblox.length < 3 || description.length < 10 || !budget) {
+    return interaction.editReply(
+      ui.errorPanel("Some order details are missing or too short. Please try again.")
+    );
+  }
+
+  const existing = store
+    .ordersForUser(interaction.user.id)
+    .find(order => ["pending", "claimed", "in_progress"].includes(order.status));
+
+  if (existing) {
+    const channel = await interaction.guild.channels.fetch(existing.channelId).catch(() => null);
+    if (channel) {
+      return interaction.editReply(
+        ui.errorPanel(`You already have an open order: <#${existing.channelId}>. Please continue there.`)
+      );
+    }
+    await store.updateOrder(existing.id, {
+      status: "cancelled",
+      cancelReason: "Ticket channel was missing",
+      updatedAt: Date.now(),
+    });
+  }
+
+  const layout = store.layout();
+  const parent = layout?.categories?.orders
+    ? await interaction.guild.channels.fetch(layout.categories.orders).catch(() => null)
+    : null;
+  const roles = staffRoles(interaction.guild);
+  const number = store.nextOrderNumber();
+
+  let channel;
+  try {
+    channel = await interaction.guild.channels.create({
+      name: `order-${ui.pad(number)}`,
+      type: ChannelType.GuildText,
+      parent: parent?.id,
+      topic: `SG's Studios order #${ui.pad(number)} · ${interaction.user.tag} · ${service.label}`,
+      permissionOverwrites: buildOverwrites(interaction.guild, interaction.user.id, roles),
+      reason: `Order #${ui.pad(number)} placed by ${interaction.user.tag}`,
+    });
+  } catch (error) {
+    logError("orders/create-channel", error);
+    return interaction.editReply(
+      ui.errorPanel(
+        "I could not create the order channel. Make sure I have **Manage Channels** and that the orders category exists. Run `/setup` if needed."
+      )
+    );
+  }
+
+  const order = {
+    id: store.newId(),
+    number,
+    guildId: interaction.guild.id,
+    userId: interaction.user.id,
+    channelId: channel.id,
+    serviceKey: service.key,
+    serviceLabel: service.label,
+    roblox,
+    description,
+    budget,
+    deadline: deadline || "Flexible",
+    references,
+    status: "pending",
+    designerId: null,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    reviewed: false,
+    finalPrice: "",
+    note: "",
+    cancelReason: "",
+    avatar: interaction.user.displayAvatarURL({ size: 256 }),
+  };
+
+  store.addOrder(order);
+
+  try {
+    await channel.send(ui.orderCard(order));
+  } catch (error) {
+    logError("orders/welcome-message", error);
+    await store.updateOrder(order.id, { status: "cancelled", cancelReason: "Welcome message failed" });
+    await channel.delete("Order welcome message failed").catch(() => null);
+    return interaction.editReply(
+      ui.errorPanel("The order channel could not be prepared. Please try again.")
+    );
+  }
+
+  await interaction.editReply(ui.orderCreated(order, channel.id));
+  await sendLog(
+    interaction.guild,
+    "Order Created",
+    `**#${ui.pad(order.number)}** · ${service.label}\nCustomer: <@${order.userId}>\nChannel: <#${channel.id}>`
+  );
+}
+
+async function getOrder(interaction, id) {
+  const order = store.orderById(id);
+  if (!order) {
+    await interaction.reply(ui.errorPanel("That order no longer exists."));
+    return null;
+  }
+  if (order.channelId !== interaction.channelId) {
+    await interaction.reply(ui.errorPanel("This control belongs to another order."));
+    return null;
+  }
+  return order;
+}
+
+async function refreshOrder(interaction, order) {
+  if (interaction.isButton() && !interaction.deferred && !interaction.replied) {
+    return interaction.update(ui.orderCard(order));
+  }
+  if (interaction.message) {
+    return interaction.message.edit(ui.orderCard(order)).catch(() => null);
+  }
+  return null;
+}
+
+async function handleClaim(interaction) {
+  if (!isStaff(interaction.member)) {
+    return interaction.reply(ui.errorPanel("Only staff can claim orders."));
+  }
+  const order = await getOrder(interaction, interaction.customId.split(":")[3]);
+  if (!order) return;
+  if (order.status !== "pending") {
+    return interaction.reply(ui.errorPanel("This order has already been claimed or closed."));
+  }
+
+  const updated = await store.updateOrder(order.id, {
+    status: "claimed",
+    designerId: interaction.user.id,
+    updatedAt: Date.now(),
+  });
+  await refreshOrder(interaction, updated);
+  await sendLog(
+    interaction.guild,
+    "Order Claimed",
+    `**#${ui.pad(updated.number)}** claimed by <@${interaction.user.id}>.`
+  );
+}
+
+async function handleStartWork(interaction) {
+  if (!isStaff(interaction.member)) {
+    return interaction.reply(ui.errorPanel("Only staff can start work on orders."));
+  }
+  const order = await getOrder(interaction, interaction.customId.split(":")[3]);
+  if (!order) return;
+  if (order.status !== "claimed") {
+    return interaction.reply(ui.errorPanel("This order is not in the claimed stage."));
+  }
+
+  const updated = await store.updateOrder(order.id, {
+    status: "in_progress",
+    updatedAt: Date.now(),
+  });
+  await refreshOrder(interaction, updated);
+  await sendLog(
+    interaction.guild,
+    "Order In Progress",
+    `**#${ui.pad(updated.number)}** started by <@${interaction.user.id}>.`
+  );
+}
+
+async function handleCompleteButton(interaction) {
+  if (!isStaff(interaction.member)) {
+    return interaction.reply(ui.errorPanel("Only staff can complete orders."));
+  }
+  const order = await getOrder(interaction, interaction.customId.split(":")[3]);
+  if (!order) return;
+  if (!["claimed", "in_progress"].includes(order.status)) {
+    return interaction.reply(ui.errorPanel("This order cannot be completed from its current status."));
+  }
+
+  const modal = new ModalBuilder()
+    .setCustomId(`sg:order:complete:${order.id}`)
+    .setTitle(`Complete order #${ui.pad(order.number)}`.slice(0, 45));
+
+  const finalPrice = new TextInputBuilder()
+    .setCustomId("finalPrice")
+    .setLabel("Final price")
+    .setPlaceholder("e.g. 320 R$ or $5")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(80)
+    .setRequired(true);
+
+  const note = new TextInputBuilder()
+    .setCustomId("note")
+    .setLabel("Delivery note")
+    .setPlaceholder("Links, files or anything the customer should know")
+    .setStyle(TextInputStyle.Paragraph)
+    .setMaxLength(800)
+    .setRequired(false);
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(finalPrice),
+    new ActionRowBuilder().addComponents(note)
+  );
+
+  return interaction.showModal(modal);
+}
+
+async function handleCompleteModal(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+  const order = store.orderById(interaction.customId.split(":")[3]);
+  if (!order || order.channelId !== interaction.channelId) {
+    return interaction.editReply(ui.errorPanel("That order could not be found."));
+  }
+
+  const finalPrice = interaction.fields.getTextInputValue("finalPrice").trim();
+  const note = interaction.fields.getTextInputValue("note").trim();
+
+  const updated = await store.updateOrder(order.id, {
+    status: "completed",
+    finalPrice,
+    note,
+    updatedAt: Date.now(),
+  });
+
+  await interaction.message?.edit(ui.orderCard(updated)).catch(() => null);
+  await interaction.editReply(
+    ui.successPanel(
+      "Order completed",
+      `**#${ui.pad(updated.number)}** is marked as completed. The customer can now leave a review.`
+    )
+  );
+  await sendLog(
+    interaction.guild,
+    "Order Completed",
+    `**#${ui.pad(updated.number)}** completed by <@${interaction.user.id}>.\nFinal price: ${finalPrice}`
+  );
+}
+
+async function handleCancelButton(interaction) {
+  if (!isStaff(interaction.member)) {
+    return interaction.reply(ui.errorPanel("Only staff can cancel orders."));
+  }
+  const order = await getOrder(interaction, interaction.customId.split(":")[3]);
+  if (!order) return;
+  if (["completed", "cancelled", "closed"].includes(order.status)) {
+    return interaction.reply(ui.errorPanel("This order cannot be cancelled from its current status."));
+  }
+
+  const modal = new ModalBuilder()
+    .setCustomId(`sg:order:cancel:${order.id}`)
+    .setTitle(`Cancel order #${ui.pad(order.number)}`.slice(0, 45));
+
+  const reason = new TextInputBuilder()
+    .setCustomId("reason")
+    .setLabel("Cancellation reason")
+    .setPlaceholder("Tell the customer why this order is being cancelled")
+    .setStyle(TextInputStyle.Paragraph)
+    .setMaxLength(800)
+    .setRequired(true);
+
+  modal.addComponents(new ActionRowBuilder().addComponents(reason));
+  return interaction.showModal(modal);
+}
+
+async function handleCancelModal(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+  const order = store.orderById(interaction.customId.split(":")[3]);
+  if (!order || order.channelId !== interaction.channelId) {
+    return interaction.editReply(ui.errorPanel("That order could not be found."));
+  }
+
+  const reason = interaction.fields.getTextInputValue("reason").trim();
+  const updated = await store.updateOrder(order.id, {
+    status: "cancelled",
+    cancelReason: reason,
+    updatedAt: Date.now(),
+  });
+
+  await interaction.message?.edit(ui.orderCard(updated)).catch(() => null);
+  await interaction.editReply(ui.successPanel("Order cancelled", `**#${ui.pad(updated.number)}** was cancelled.`));
+  await sendLog(
+    interaction.guild,
+    "Order Cancelled",
+    `**#${ui.pad(updated.number)}** cancelled by <@${interaction.user.id}>.\nReason: ${reason}`
+  );
+}
+
+async function handleClose(interaction) {
+  if (!isStaff(interaction.member)) {
+    return interaction.reply(ui.errorPanel("Only staff can close tickets."));
+  }
+  const order = await getOrder(interaction, interaction.customId.split(":")[3]);
+  if (!order) return;
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+  const updated = await store.updateOrder(order.id, {
+    status: "closed",
+    closedAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+
+  await interaction.editReply(
+    ui.successPanel("Ticket closing", `**#${ui.pad(updated.number)}** will be deleted in 5 seconds.`)
+  );
+  await sendLog(
+    interaction.guild,
+    "Order Closed",
+    `**#${ui.pad(updated.number)}** closed by <@${interaction.user.id}>.`
+  );
+
+  setTimeout(() => {
+    interaction.channel
+      ?.delete(`Order #${ui.pad(updated.number)} closed by ${interaction.user.tag}`)
+      .catch(error => logError("orders/delete-channel", error));
+  }, 5000);
+}
+
+async function handleStart(interaction) {
+  if (!(await ensureVerified(interaction))) return;
+  return interaction.reply(ui.servicePickerPanel());
+}
+
+async function handleButton(interaction) {
+  const action = interaction.customId.split(":")[2];
+  if (action === "start") return handleStart(interaction);
+  if (action === "claim") return handleClaim(interaction);
+  if (action === "startwork") return handleStartWork(interaction);
+  if (action === "complete") return handleCompleteButton(interaction);
+  if (action === "cancel") return handleCancelButton(interaction);
+  if (action === "close") return handleClose(interaction);
+  if (action === "review") {
+    const reviews = require("./reviews");
+    return reviews.handleOrderButton(interaction);
+  }
+  return null;
+}
+
+async function handleSelect(interaction) {
+  if (interaction.customId === "sg:order:service") {
+    return handleServiceSelect(interaction);
+  }
+  return null;
+}
+
+async function handleModal(interaction) {
+  if (interaction.customId.startsWith("sg:order:create:")) return handleCreate(interaction);
+  if (interaction.customId.startsWith("sg:order:complete:")) return handleCompleteModal(interaction);
+  if (interaction.customId.startsWith("sg:order:cancel:")) return handleCancelModal(interaction);
+  return null;
+}
+
+module.exports = {
+  handleButton,
+  handleSelect,
+  handleModal,
+  ensureVerified,
+};

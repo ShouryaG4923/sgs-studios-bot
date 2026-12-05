@@ -1,0 +1,13 @@
+# dependencies
+node_modules/
+
+# local secrets
+.env
+
+# runtime data (orders, reviews, verifications)
+data/
+
+# logs and OS files
+*.log
+.DS_Store
+Thumbs.db
